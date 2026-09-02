@@ -50,13 +50,19 @@ class GHLClient:
         return key.strip("_")
 
     def create_custom_field(
-        self, field_name: str, field_type: str, description: str = ""
+        self,
+        field_name: str,
+        field_type: str,
+        description: str = "",
+        options: list[str] | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "name": field_name,
             "dataType": field_type,
             "description": description,
         }
+        if field_type == "SINGLE_OPTIONS" and options:
+            payload["picklistOptions"] = options
         response = self._request(
             "POST",
             f"/locations/{self.location_id}/customFields",

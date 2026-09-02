@@ -4,7 +4,12 @@ GHL-native automation workflows replacing Zapier. Point each webhook action at y
 
 ## Webhook Base URL
 
-Replace `https://your-server.com` with your production host (e.g. `https://ghl-automation.netintegrate.net`).
+| Audience | Base URL |
+|----------|----------|
+| **GHL cloud workflows** | `https://ghl-automation.netintegrate.net` |
+| **siphon-rei post-sync (local)** | `http://127.0.0.1:11139` |
+
+Routed via existing Cloudflare Tunnel (`04ad1ba4…`) → `localhost:11139` (same pattern as `app.netintegrate.net`, not Cloudflare Pages).
 
 | Endpoint | Path |
 |----------|------|
@@ -22,7 +27,7 @@ Replace `https://your-server.com` with your production host (e.g. `https://ghl-a
 **Trigger:** Contact Created (tag: `investor` optional)
 
 1. **Webhook — Calculate Score**
-   - URL: `https://your-server.com/api/webhooks/calculate-score`
+   - URL: `https://ghl-automation.netintegrate.net/api/webhooks/calculate-score`
    - Method: POST
    - Body:
    ```json
@@ -45,10 +50,10 @@ Replace `https://your-server.com` with your production host (e.g. `https://ghl-a
 **Trigger:** Custom field changed (`deal_arv` or `New_Property`)
 
 1. **Webhook — 70% Rule**
-   - URL: `https://your-server.com/api/webhooks/seventy-percent-rule`
+   - URL: `https://ghl-automation.netintegrate.net/api/webhooks/seventy-percent-rule`
    - Body: `after_repair_value`, `repair_costs`, `current_asking_price`, `contactId`
 2. **Webhook — Find Matches**
-   - URL: `https://your-server.com/api/webhooks/find-matches`
+   - URL: `https://ghl-automation.netintegrate.net/api/webhooks/find-matches`
    - Body: `propertyPrice`, `repair_costs`, `minScore` (75), `location`, `property_type`
 3. **For each** matched investor → send SMS/email with ARV, repairs, max offer, profit
 4. **Create opportunity** in Wholesale Deals pipeline
@@ -60,7 +65,7 @@ Replace `https://your-server.com` with your production host (e.g. `https://ghl-a
 **Trigger:** Opportunity status = Closed Won
 
 1. **Webhook — Update Investor Stats**
-   - URL: `https://your-server.com/api/webhooks/update-investor-stats`
+   - URL: `https://ghl-automation.netintegrate.net/api/webhooks/update-investor-stats`
    - Body: `contactId`, `dealAmount`
 2. **Update** `Investor_Tier` from response
 3. **Enroll** in Post-Close Nurture sequence (Day 1 / 7 / 14 messages)

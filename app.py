@@ -63,12 +63,26 @@ def calculate_quality_score():
     }
     quality_score = investor_scorer.calculate_quality_score(investor_data)
     tier = investor_scorer.get_investor_tier(quality_score)
+    ghl_updated = False
+    if os.getenv("GHL_API_KEY") and os.getenv("GHL_LOCATION_ID"):
+        try:
+            ghl_client.update_multiple_fields(
+                contact_id,
+                {
+                    "Investor_Quality_Score": quality_score,
+                    "Investor_Tier": tier,
+                },
+            )
+            ghl_updated = True
+        except Exception as exc:
+            logger.warning("calculate-score GHL write failed: %s", exc)
     return jsonify(
         {
             "success": True,
             "qualityScore": quality_score,
             "tier": tier,
             "contactId": contact_id,
+            "ghlUpdated": ghl_updated,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
@@ -117,12 +131,25 @@ def find_matching_investors():
         for inv, score in matches
         if score >= min_score
     ]
+    ghl_updated = False
+    contact_id = data.get("contactId")
+    if contact_id and filtered and os.getenv("GHL_API_KEY"):
+        top_score = filtered[0]["match_score"]
+        try:
+            ghl_client.update_contact_field(
+                contact_id, "Property_Match_Score", top_score
+            )
+            ghl_updated = True
+        except Exception as exc:
+            logger.warning("find-matches GHL write failed: %s", exc)
     return jsonify(
         {
             "success": True,
             "matched_investors": filtered,
             "property_value": property_data["after_repair_value"],
             "min_score_filter": min_score,
+            "ghlUpdated": ghl_updated,
+            "top_match_score": filtered[0]["match_score"] if filtered else 0,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     )
@@ -173,8 +200,8 @@ def update_investor_stats():
 @app.post("/api/manual/sync-dealdriven")
 def sync_dealdriven_investors():
     data = request.get_json(silent=True) or {}
-    username = data.get("dealdriven_username") or os.getenv("DEALDRIVEN_USERNAME")
-    password = data.get("dealdriven_password") or os.getenv("DEALDRIVEN_PASSWORD")
+    username = data.get("dealdriven_username") or os.getenv("DEALDRIVEN_USERNAME") or os.getenv("DEAL_DRIVEN_USERNAME")
+    password = data.get("dealdriven_password") or os.getenv("DEALDRIVEN_PASSWORD") or os.getenv("DEAL_DRIVEN_PASSWORD")
     if not username or not password:
         return jsonify({"error": "DealDriven credentials required"}), 400
     sync = InvestorSync(ghl=ghl_client, scraper=DealDrivenScraper(), scorer=investor_scorer)

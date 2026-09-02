@@ -18,11 +18,12 @@ GHL-native wholesale real estate automation — **no Zapier**. Investor scoring,
 uv venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 playwright install chromium
-cp .env.example .env
-python ghl_custom_fields.py
+./scripts/hydrate_env_from_vault.sh   # pulls GHL keys from Hermes vault
 pytest tests/ -v
 python app.py
 ```
+
+Secrets live in `/media/keith/NVMe/hermes-config/assets/.env` (Hermes vault) and can also be stored in brain custody via `o2b brain secret set`.
 
 ## API Endpoints
 
