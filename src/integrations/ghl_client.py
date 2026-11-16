@@ -5,13 +5,41 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Any
+import time
+import threading
+from typing import Any, List, Union
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 logger = logging.getLogger(__name__)
+
+
+class TokenBucketRateLimiter:
+    """Token bucket rate limiter to ensure we do not exceed a given rate."""
+
+    def __init__(self, rate: float, capacity: float):
+        self.rate = rate
+        self.capacity = capacity
+        self.tokens = capacity
+        self.last_update = time.monotonic()
+        self.lock = threading.Lock()
+
+    def wait(self):
+        while True:
+            with self.lock:
+                now = time.monotonic()
+                elapsed = now - self.last_update
+                self.tokens = min(self.capacity, self.tokens + elapsed * self.rate)
+                self.last_update = now
+
+                if self.tokens >= 1.0:
+                    self.tokens -= 1.0
+                    return
+
+                sleep_time = (1.0 - self.tokens) / self.rate
+            time.sleep(sleep_time)
 
 
 class GHLClient:
@@ -35,11 +63,14 @@ class GHLClient:
                 "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
                 "Version": "2021-07-28",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             }
         )
+        self.rate_limiter = TokenBucketRateLimiter(rate=8.0, capacity=8.0)
+        self._custom_field_cache = None
 
-    def _request(
-        self, method: str, path: str, **kwargs: Any) -> requests.Response:
+    def _request(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        self.rate_limiter.wait()
         url = f"{self.base_url}{path}"
         response = self.session.request(method, url, timeout=30, **kwargs)
         return response
@@ -75,15 +106,18 @@ class GHLClient:
         return response.json()
 
     def get_custom_fields(self) -> list[dict[str, Any]]:
-        response = self._request(
-            "GET", f"/locations/{self.location_id}/customFields"
-        )
+        response = self._request("GET", f"/locations/{self.location_id}/customFields")
         if response.status_code != 200:
             raise RuntimeError(
                 f"get_custom_fields failed ({response.status_code}): {response.text}"
             )
         data = response.json()
         return data.get("customFields", data.get("fields", []))
+
+    def get_custom_fields_cached(self) -> list[dict[str, Any]]:
+        if self._custom_field_cache is None:
+            self._custom_field_cache = self.get_custom_fields()
+        return self._custom_field_cache
 
     def create_contact(
         self,
@@ -152,25 +186,56 @@ class GHLClient:
             raise RuntimeError(
                 f"update_multiple_fields failed ({response.status_code}): {response.text}"
             )
-        return {"success": True, "contact_id": contact_id, "fields_updated": len(fields)}
+        return {
+            "success": True,
+            "contact_id": contact_id,
+            "fields_updated": len(fields),
+        }
 
     def create_opportunity(
         self,
         contact_id: str,
         title: str,
-        amount: float,
-        pipeline_id: str = "",
+        stage_id: str,
+        pipeline_id: str,
+        monetary_value: float,
+        custom_fields: Union[List[dict], dict],
         status: str = "open",
     ) -> dict[str, Any]:
+        formatted_fields = []
+        if isinstance(custom_fields, dict):
+            cf_list = self.get_custom_fields_cached()
+            key_to_id = {}
+            for field in cf_list:
+                field_id = field.get("id")
+                if not field_id:
+                    continue
+                if field.get("fieldKey"):
+                    key_to_id[field["fieldKey"]] = field_id
+                if field.get("name"):
+                    key_to_id[field["name"]] = field_id
+                # Normalized mapping
+                if field.get("name"):
+                    key_to_id[self._field_key(field["name"])] = field_id
+
+            for k, v in custom_fields.items():
+                field_id = key_to_id.get(k) or key_to_id.get(self._field_key(k)) or k
+                formatted_fields.append({"id": field_id, "field_value": v})
+        elif isinstance(custom_fields, list):
+            formatted_fields = custom_fields
+
         payload: dict[str, Any] = {
             "locationId": self.location_id,
             "contactId": contact_id,
             "name": title,
-            "monetaryValue": amount,
+            "monetaryValue": monetary_value,
             "status": status,
+            "pipelineId": pipeline_id,
+            "pipelineStageId": stage_id,
         }
-        if pipeline_id:
-            payload["pipelineId"] = pipeline_id
+        if formatted_fields:
+            payload["customFields"] = formatted_fields
+
         response = self._request("POST", "/opportunities/", json=payload)
         if response.status_code not in (200, 201):
             raise RuntimeError(

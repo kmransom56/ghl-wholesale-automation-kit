@@ -31,3 +31,4 @@ out/
 .env.local
 .env.bak*
 
+.specs/scratchpad/

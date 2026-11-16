@@ -6,13 +6,23 @@ import logging
 import re
 from typing import Any
 
+from datetime import date, datetime
+from src.models.schemas import BuyerModel, PropertyModel
+from pydantic import ValidationError
+from scourgify.normalize import normalize_address_record
+
+
 from playwright.async_api import Page, async_playwright
 
 logger = logging.getLogger(__name__)
 
 
 class DealDrivenScraper:
-    def __init__(self, base_url: str = "https://app.dealdriven.com", timeout_ms: int = 30_000):
+    def __init__(
+        self,
+        base_url: str = "https://app.dealdriven.com",
+        timeout_ms: int = 30_000,
+    ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout_ms
 
@@ -41,7 +51,9 @@ class DealDrivenScraper:
     async def _scrape_investors_list(self, page: Page) -> list[dict[str, Any]]:
         investors: list[dict[str, Any]] = []
         if not await page.query_selector("table tbody tr"):
-            logger.warning("DealDriven investors table not found — selectors may have changed")
+            logger.warning(
+                "DealDriven investors table not found " "— selectors may have changed"
+            )
             return investors
 
         rows = await page.query_selector_all("table tbody tr")
@@ -50,10 +62,18 @@ class DealDrivenScraper:
             if len(cells) < 3:
                 continue
             name = (await cells[0].text_content() or "").strip()
-            email = (await cells[1].text_content() or "").strip() if len(cells) > 1 else ""
-            phone = (await cells[2].text_content() or "").strip() if len(cells) > 2 else ""
-            cash_text = (await cells[3].text_content() or "").strip() if len(cells) > 3 else ""
-            deals_text = (await cells[4].text_content() or "").strip() if len(cells) > 4 else ""
+            email = (
+                (await cells[1].text_content() or "").strip() if len(cells) > 1 else ""
+            )
+            phone = (
+                (await cells[2].text_content() or "").strip() if len(cells) > 2 else ""
+            )
+            cash_text = (
+                (await cells[3].text_content() or "").strip() if len(cells) > 3 else ""
+            )
+            deals_text = (
+                (await cells[4].text_content() or "").strip() if len(cells) > 4 else ""
+            )
             if not name:
                 continue
             investors.append(
@@ -84,3 +104,76 @@ class DealDrivenScraper:
     def _parse_number(value: str) -> int:
         match = re.search(r"\d+", value or "")
         return int(match.group()) if match else 0
+
+    def fetch_raw_buyers(self, limit: int = 1000) -> list[dict[str, Any]]:
+        return []
+
+    def filter_qualified_buyers(
+        self, raw_buyers: list[dict[str, Any]]
+    ) -> list[BuyerModel]:
+        qualified = []
+        today = date.today()
+        for raw in raw_buyers:
+            try:
+                # 1. Active Cash Buyer
+                last_purchase = raw.get("last_purchase_date")
+                if not last_purchase:
+                    continue
+                if isinstance(last_purchase, str):
+                    last_purchase = datetime.fromisoformat(last_purchase).date()
+                if (today - last_purchase).days >= 365:
+                    continue
+
+                # 2. Fulton County Target
+                county = raw.get("target_county", "").lower()
+                zips = raw.get("target_zip_codes", [])
+                if "fulton" not in county and not zips:
+                    continue
+
+                # 3. Asset Type
+                prefs = raw.get("property_type_preference", [])
+                if "SFR" not in prefs and "MFR" not in prefs:
+                    continue
+
+                # 4. Contact Completeness
+                phone = raw.get("phone", "")
+                email = raw.get("email", "")
+                if not phone or not email:
+                    continue
+
+                # 5. Transaction Volume
+                transactions = raw.get("purchases_in_area_count", 0)
+                if transactions < 2:
+                    continue
+
+                # Try to instantiate BuyerModel
+                buyer = BuyerModel(**raw)
+                buyer.is_qualified = True
+                qualified.append(buyer)
+            except (ValueError, ValidationError, KeyError, TypeError):
+                continue
+        return qualified
+
+    def deduplicate_properties(
+        self, properties: list[PropertyModel]
+    ) -> list[PropertyModel]:
+        seen = {}
+        for prop in properties:
+            full_address = f"{prop.address}, {prop.city}, {prop.state} {prop.zip_code}"
+            try:
+                normalized = normalize_address_record(full_address)
+                line1 = normalized.get("address_line_1", "").upper()
+                zip5 = normalized.get("postal_code", "")[:5]
+                key = f"{zip5}_{line1}"
+            except Exception:
+                # Fallback
+                cleaned = full_address.upper().replace(" ", "")
+                key = cleaned
+
+            if key in seen:
+                existing = seen[key]
+                if prop.price > existing.price:  # newest listing price
+                    seen[key] = prop
+            else:
+                seen[key] = prop
+        return list(seen.values())

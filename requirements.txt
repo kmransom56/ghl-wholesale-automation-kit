@@ -10,7 +10,10 @@ aiohttp>=3.8.0
 python-dotenv>=1.0.0
 
 # Data
-pydantic>=2.0.0
+pydantic>=2.10.0
+email-validator>=2.0.0
+scourgify==0.1.9
+phonenumbers==8.13.43
 
 # Web Scraping
 playwright>=1.40.0
