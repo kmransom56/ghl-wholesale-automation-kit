@@ -9,7 +9,27 @@ from typing import Any
 from datetime import date, datetime
 from src.models.schemas import BuyerModel, PropertyModel
 from pydantic import ValidationError
-from scourgify.normalize import normalize_address_record
+def _normalize_address_record(full_address: str) -> dict[str, str]:
+    """Local address normalizer (scourgify.normalize does not exist in scourgify >=1.0)."""
+    import re
+
+    full_address = full_address.strip()
+    address_line_1 = full_address
+    postal_code = ""
+
+    zip_pattern = re.compile(r"\b(\d{5})(?:[-\s]*(\d{4}))?\b")
+    for part in full_address.split(","):
+        m = zip_pattern.search(part.strip())
+        if m:
+            postal_code = m.group(1)
+            address_line_1 = zip_pattern.sub("", full_address).strip()
+            address_line_1 = re.sub(r"\s*[,;\s]+\s*$", "", address_line_1).strip()
+            break
+
+    return {"address_line_1": address_line_1, "postal_code": postal_code}
+
+
+normalize_address_record = _normalize_address_record
 
 
 from playwright.async_api import Page, async_playwright
